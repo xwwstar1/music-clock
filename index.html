@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>洛桑冥想桌面时钟 · 增强版</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background:#101418; color:#e8eef3; font-family:"Microsoft YaHei UI","PingFang SC",sans-serif;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:36px 16px; }
+  #clock { font-family:Consolas,monospace; font-weight:700; font-size:min(19vw,150px); letter-spacing:2px; line-height:1.05; }
+  #date { color:#9fb2c1; font-size:clamp(16px,3vw,24px); margin-top:6px; }
+  #status { color:#7fd08c; font-size:16px; margin-top:14px; min-height:22px; text-align:center; }
+  #progress { color:#5f7282; font-family:Consolas,monospace; font-size:14px; min-height:18px; }
+  #musicName { color:#9fb2c1; font-size:14px; margin-top:4px; max-width:860px; text-align:center; word-break:break-all; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; align-items:center; margin-top:16px; }
+  button { background:#1d2733; color:#e8eef3; border:none; border-radius:8px; padding:10px 18px;
+           font-size:15px; cursor:pointer; font-family:inherit; }
+  button:hover { background:#2a3949; }
+  button.small { background:#24303d; padding:6px 12px; font-size:13px; }
+  .panel { background:#151c24; border-radius:12px; padding:16px 20px; margin-top:20px;
+           display:flex; flex-wrap:wrap; gap:28px; justify-content:center; max-width:900px; }
+  .group h3 { font-size:15px; margin-bottom:8px; }
+  .group .line { display:flex; align-items:center; gap:6px; color:#9fb2c1; font-size:14px; flex-wrap:wrap; }
+  .group .note { color:#7fd08c; font-size:13px; margin-top:6px; }
+  input[type="time"], input[type="number"], select { background:#24303d; color:#e8eef3; border:none;
+           border-radius:6px; padding:6px 8px; font-size:14px; font-family:inherit; }
+  input[type="number"] { width:64px; }
+  input[type="range"] { width:240px; accent-color:#7fd08c; }
+  label.chk { color:#9fb2c1; font-size:15px; display:flex; gap:6px; align-items:center; cursor:pointer; }
+  .hint { color:#5f7282; font-size:12px; margin-top:22px; text-align:center; max-width:700px; line-height:1.7; }
+</style>
+</head>
+<body>
+  <div id="clock">00:00:00</div>
+  <div id="date"></div>
+  <div id="status">就绪</div>
+  <div id="progress"></div>
+
+  <div class="row">
+    <button id="playBtn">▶ 播放</button>
+    <button id="stopBtn">■ 停止</button>
+    <button id="builtinBtn">内置冥想音乐</button>
+    <button id="pickBtn">选择本地音乐…</button>
+    <input type="file" id="fileInput" accept="audio/*,.mp3,.wav,.wma,.m4a,.flac,.ogg,.aac" style="display:none">
+  </div>
+  <div id="musicName"></div>
+
+  <div class="row">
+    <span style="color:#9fb2c1">音量</span>
+    <input type="range" id="volume" min="0" max="100" value="70">
+  </div>
+
+  <div class="panel">
+    <div class="group">
+      <h3>定时播放</h3>
+      <div class="line">
+        在 <input type="time" id="schedTime" value="07:00"> <button class="small" id="schedTimeBtn">设定</button>
+        或 <input type="number" id="schedAfter" value="30" min="1" max="720"> 分钟后 <button class="small" id="schedAfterBtn">设定</button>
+        <button class="small" id="schedCancelBtn">取消定时</button>
+      </div>
+      <div class="note" id="schedNote">未设定定时</div>
+    </div>
+    <div class="group">
+      <h3>播放时长</h3>
+      <div class="line">
+        <select id="duration">
+          <option>不限时</option><option>15 分钟</option><option>30 分钟</option>
+          <option>45 分钟</option><option>60 分钟</option><option>90 分钟</option><option>120 分钟</option>
+        </select>
+        <span>到时自动停止</span>
+      </div>
+      <div class="note">&nbsp;</div>
+    </div>
+    <div class="group">
+      <h3>选项</h3>
+      <div class="line">
+        <label class="chk"><input type="checkbox" id="loop" checked> 循环播放</label>
+      </div>
+      <div class="note">&nbsp;</div>
+    </div>
+  </div>
+
+  <div class="hint">
+    本地音乐：点“选择本地音乐”或把音乐文件直接拖进页面就能放，支持 mp3 / wav / m4a / ogg / flac；wma 格式浏览器放不了，请用桌面版 exe。<br>
+    使用方法：把本页面和 bgm.mp3 放在同一个文件夹，双击页面即可打开。<br>
+    定时播放需要页面保持打开（可以最小化浏览器，别关标签页）。浏览器需要你先在页面上点过任意按钮，定时到点才能自动出声，这是浏览器的规定。
+  </div>
+
+  <audio id="audio" preload="auto"></audio>
+
+<script>
+const $ = id => document.getElementById(id);
+const audio = $("audio");
+const weekdays = ["星期日","星期一","星期二","星期三","星期四","星期五","星期六"];
+let currentName = "", scheduleAt = null, stopDeadline = null, objectUrl = null;
+
+function fmt(n){ return String(n).padStart(2,"0"); }
+function fmtMs(ms){ const s = Math.max(0, Math.floor(ms/1000)); return fmt(Math.floor(s/60)) + ":" + fmt(s%60); }
+
+function durationMs(){
+  const v = $("duration").value;
+  if (v === "不限时") return null;
+  return parseInt(v) * 60 * 1000;
+}
+function armDeadline(){
+  const d = durationMs();
+  stopDeadline = d ? Date.now() + d : null;
+}
+function setStatus(t){ $("status").textContent = t; }
+function setMusic(src, name){
+  if (objectUrl) URL.revokeObjectURL(objectUrl), objectUrl = null;
+  audio.src = src; currentName = name;
+  $("musicName").textContent = "当前曲目：" + name;
+}
+function startPlay(){
+  if (!audio.src) { setMusic("bgm.mp3", "内置冥想音乐"); }
+  audio.volume = $("volume").value / 100;
+  audio.loop = $("loop").checked;
+  audio.play().then(() => { armDeadline(); setStatus("正在播放：" + currentName); })
+              .catch(() => setStatus("播放失败：浏览器拦截或文件不存在（bgm.mp3 要和页面在同一文件夹）"));
+}
+function stopPlay(manual){
+  audio.pause(); audio.currentTime = 0; stopDeadline = null;
+  if (manual) setStatus("已停止");
+}
+$("playBtn").onclick = () => {
+  if (!audio.paused) { audio.pause(); setStatus("已暂停：" + currentName); $("playBtn").textContent = "▶ 播放"; }
+  else if (audio.src && audio.currentTime > 0) { audio.play(); setStatus("正在播放：" + currentName); $("playBtn").textContent = "⏸ 暂停"; }
+  else { startPlay(); $("playBtn").textContent = "⏸ 暂停"; }
+};
+$("stopBtn").onclick = () => { stopPlay(true); $("playBtn").textContent = "▶ 播放"; };
+$("builtinBtn").onclick = () => { setMusic("bgm.mp3", "内置冥想音乐"); setStatus("已切换到内置冥想音乐，点播放开始"); };
+function loadLocalFile(f){
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  setMusic(url, f.name);
+  objectUrl = url;
+  setStatus("已选择本地音乐：" + f.name + "，正在尝试播放…");
+  audio.loop = $("loop").checked;
+  audio.volume = $("volume").value / 100;
+  audio.play().then(() => { armDeadline(); setStatus("正在播放：" + f.name); $("playBtn").textContent = "⏸ 暂停"; })
+    .catch(() => setStatus("❌ 这个文件浏览器放不了：" + f.name + " —— 多半是格式不支持。浏览器能放 mp3 / wav / m4a / ogg / flac；wma 格式放不了，请用桌面版 exe，或把文件转成 mp3 再选。"));
+}
+$("pickBtn").onclick = () => $("fileInput").click();
+$("fileInput").onchange = e => loadLocalFile(e.target.files[0]);
+document.addEventListener("dragover", e => { e.preventDefault(); });
+document.addEventListener("drop", e => { e.preventDefault(); loadLocalFile(e.dataTransfer.files[0]); });
+audio.onerror = () => {
+  if (currentName && currentName !== "内置冥想音乐")
+    setStatus("❌ 这个文件浏览器放不了：" + currentName + " —— 多半是格式不支持（wma 常见）。换 mp3 试试，或用桌面版 exe 播放。");
+};
+$("volume").oninput = () => { audio.volume = $("volume").value / 100; };
+$("loop").onchange = () => { audio.loop = $("loop").checked; };
+$("duration").onchange = () => { if (!audio.paused) armDeadline(); };
+audio.onended = () => { if (!$("loop").checked) { stopDeadline = null; setStatus("播放结束"); $("playBtn").textContent = "▶ 播放"; } };
+
+$("schedTimeBtn").onclick = () => {
+  const v = $("schedTime").value; if (!v) return;
+  const [h, m] = v.split(":").map(Number);
+  const now = new Date(); const t = new Date(now); t.setHours(h, m, 0, 0);
+  if (t <= now) t.setDate(t.getDate() + 1);
+  scheduleAt = t.getTime();
+};
+$("schedAfterBtn").onclick = () => {
+  const n = parseInt($("schedAfter").value) || 0; if (n <= 0) return;
+  scheduleAt = Date.now() + n * 60000;
+};
+$("schedCancelBtn").onclick = () => { scheduleAt = null; $("schedNote").textContent = "未设定定时"; };
+
+function tick(){
+  const now = new Date();
+  $("clock").textContent = fmt(now.getHours()) + ":" + fmt(now.getMinutes()) + ":" + fmt(now.getSeconds());
+  $("date").textContent = now.getFullYear() + "年" + (now.getMonth()+1) + "月" + now.getDate() + "日 · " + weekdays[now.getDay()];
+
+  if (scheduleAt) {
+    const left = scheduleAt - Date.now();
+    if (left <= 0) { scheduleAt = null; $("schedNote").textContent = "未设定定时"; startPlay(); $("playBtn").textContent = "⏸ 暂停"; }
+    else $("schedNote").textContent = "已定时：" + new Date(scheduleAt).toLocaleTimeString("zh-CN",{hour12:false}) + " 开始（还剩 " + fmtMs(left) + "）";
+  }
+  if (stopDeadline && !audio.paused) {
+    if (Date.now() >= stopDeadline) { stopPlay(false); setStatus("已按设定的播放时长自动停止"); $("playBtn").textContent = "▶ 播放"; }
+  }
+  if (audio.src && !audio.paused && audio.duration) {
+    let t = "进度 " + fmtMs(audio.currentTime*1000) + " / " + fmtMs(audio.duration*1000);
+    if (stopDeadline) t += " · 还可播放 " + fmtMs(stopDeadline - Date.now());
+    $("progress").textContent = t;
+  } else $("progress").textContent = "";
+  setTimeout(tick, 250);
+}
+setMusic("bgm.mp3", "内置冥想音乐");
+tick();
+</script>
+</body>
+</html>
