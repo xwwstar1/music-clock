@@ -1,0 +1,17 @@
+# GitHub Actions 工作流：每次推送或开 PR 时自动检查网页
+name: 自动检查网页  # 工作流名字，要和 AGENTS.md 里写的一致
+
+on:  # 什么时候触发
+  push:  # 有提交推送时触发
+  pull_request:  # 开 Pull Request 时触发
+
+jobs:  # 要运行的任务
+  check:  # 任务名：检查
+    runs-on: ubuntu-latest  # 在 GitHub 的 Linux 机器上跑
+    steps:  # 任务步骤
+      - uses: actions/checkout@v4  # 第一步：把仓库代码拉下来
+      - uses: actions/setup-python@v5  # 第二步：装好 Python
+        with:  # Python 的设置
+          python-version: "3.x"  # 用 Python 3
+      - name: 运行网页检查  # 第三步的名字
+        run: python scripts/check_site.py  # 运行检查脚本，失败则整个工作流标红
